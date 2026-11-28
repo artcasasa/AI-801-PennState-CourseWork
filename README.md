@@ -1,14 +1,7 @@
 # AI-801-PennState-CourseWork
-Repository for AI-801 coursework at Penn State, including assignments, projects, and research in artificial intelligence.
+Repository for AI-801 coursework at Penn State.
 Overview
-This repository contains the coursework, projects, and research for AI-801: Artificial Intelligence at Penn State University. The focus of this course is to explore key concepts in artificial intelligence, including machine learning, deep learning, neural networks, and AI algorithms.
-
-Contents
-Assignments: Completed coursework and problem sets from AI-801.
-Projects: Full AI projects developed as part of the class, including implementation details and results.
-Research: Research papers, articles, and experimental results related to AI topics discussed in the course.
-Resources: Useful references, datasets, and tools for AI development.
-
+This repository contains a project from AI-801: Artificial Intelligence at Penn State University.
 
 Projects
 AI-Powered Tic-Tac-Toe: Game Strategies!
@@ -22,7 +15,9 @@ AI-Powered Tic-Tac-Toe: Game Strategies!
     5x5 Tic-Tac-Toe AI: An AI agent capable of learning and optimizing its gameplay in a more complex Tic-Tac-Toe environment.
     Q-Learning Implementation: Utilizes reinforcement learning to improve decision-making and strategy over time.
 
-  Technologies Used: Python, Q-Learning, PyTorch).
+  Technologies Used: Python, NumPy, Tkinter. Q-learning is implemented from scratch, no deep learning library.
+
+  How to run: cd Tic-Tac-Toe, then python Tic_Tac_Toe_5.py (needs NumPy; Tkinter ships with most Python installs).
   
   Outcome: 
     AI Performance:
@@ -40,13 +35,3 @@ AI-Powered Tic-Tac-Toe: Game Strategies!
   Limitations & Future Work:
 
     Limitations in scaling to larger environments. Future improvements could explore Deep Q-Learning and dynamic environments.
-
-
-
-
-
-
-
-
-
-
