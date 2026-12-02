@@ -1,271 +1,288 @@
 """
-README:
-========
+5x5 Tic-Tac-Toe with a Q-learning AI
+====================================
 
-**Game Description:**
-This program implements a 5x5 Tic-Tac-Toe game where you can play against an AI, watch AI vs. AI games, or choose to let the AI play as both players. The AI uses Q-learning, a reinforcement learning technique, to learn and improve its strategies over time.
+Term project for AI-801, Artificial Intelligence, at Penn State.
+Updated December 2026 to fix how the agent learns and two bugs in the game window.
 
-**How to Play:**
-1. Run the program using the command: `python tic_tac_toe_rl.py`.
-2. You will be prompted to choose between the following options:
-   - 1: Human vs. AI
-   - 2: AI vs. AI (watch the AI play against itself)
-3. If you choose Human vs. AI, you will then be prompted to:
-   - Select who plays first: 1 for Human, 2 for AI.
-   - Choose your symbol: 'X' or 'O'.
-4. The game will start in a window where you can make your moves by clicking on the grid.
+How it works
+------------
+A win needs five in a row, column or diagonal. The AI learns by Q-learning with
+function approximation. In place of a table with one entry per board, it scores a
+move by a few features of the board that move leads to (how many open lines each
+player is building, and how far along they are). One small set of weights covers
+every board, so what the AI learns on one board carries over to boards it has
+never seen. It trains by playing against a random opponent, half the games as each
+side, learns from the true outcome of each game, and keeps the weights that tested
+best along the way.
 
-**Additional Information:**
-- The AI starts with random moves and learns over multiple games.
-- The game is won by aligning 5 of your symbols in a row, column, or diagonal.
+How to play
+-----------
+    python Tic_Tac_Toe_5.py
 
-**Requirements:**
-- Python 3.6 or higher
-- Tkinter library (usually included with standard Python installations)
-- Numpy library (install using `pip install numpy`)
+Choose Human vs AI or AI vs AI. For Human vs AI, pick your symbol and who goes
+first, then click the grid to move. Needs Python 3.8+ and NumPy. Tkinter ships
+with most Python installs.
 
-**Developed by:**
-Art Casasa 
+To measure how well the AI plays, run evaluate.py.
+
+Developed by Art Casasa
 """
 
-import numpy as np
 import random
 import tkinter as tk
 from tkinter import messagebox
 
-# Constants for the game
-BOARD_SIZE = 5  # The game board is 5x5, as specified in the term project
-EXPLORATION_RATE = 1.0  # Initial exploration rate for the AI's Q-learning
-EXPLORATION_DECAY = 0.995  # Decay rate for exploration to gradually favor exploitation
-LEARNING_RATE = 0.1  # Learning rate for updating Q-values
-DISCOUNT_FACTOR = 0.9  # Discount factor for future rewards
-EPISODES = 1000  # Reduced number of training episodes for quicker training
+import numpy as np
 
-# Q-Table for storing state-action values
-Q = {}
+BOARD_SIZE = 5
+CELLS = BOARD_SIZE * BOARD_SIZE
+EMPTY = ' '
 
-# Initialize the Q-table with all possible states
-def initialize_q_table(board):
-    """
-    Initializes the Q-table with a given board state if not already present.
-    Each state-action pair is represented by a unique board configuration (state)
-    and the potential actions (moves) from that state.
-    """
-    state = board_to_tuple(board)
-    if state not in Q:
-        Q[state] = np.zeros(BOARD_SIZE * BOARD_SIZE)  # 25 possible actions on a 5x5 board
+EPISODES = 5000          # Training games against a random opponent
+LEARNING_RATE = 0.05     # Step size for weight updates
+DISCOUNT_FACTOR = 0.95   # Weight on the value of the next position
+EXPLORATION_START = 0.3  # Chance of a random move early in training
+EXPLORATION_MIN = 0.05   # Floor for the exploration rate
+EXPLORATION_DECAY = 0.999
+CHECK_EVERY = 500        # Episodes between progress checks
+CHECK_GAMES = 200        # Games per progress check
 
-# Convert board to a hashable tuple for the Q-table
-def board_to_tuple(board):
-    """
-    Converts the 2D list representing the board into a tuple of tuples.
-    This transformation is necessary to use the board as a key in the Q-table dictionary.
-    """
-    return tuple(tuple(row) for row in board)
+# Every row, column and the two diagonals, as lists of cell indexes
+LINES = ([[r * BOARD_SIZE + c for c in range(BOARD_SIZE)] for r in range(BOARD_SIZE)]
+         + [[r * BOARD_SIZE + c for r in range(BOARD_SIZE)] for c in range(BOARD_SIZE)]
+         + [[i * BOARD_SIZE + i for i in range(BOARD_SIZE)]]
+         + [[i * BOARD_SIZE + BOARD_SIZE - 1 - i for i in range(BOARD_SIZE)]])
 
-# Check if a player has won the game
+N_FEATURES = 9
+weights = np.zeros(N_FEATURES)
+
+
+def other(player):
+    return 'X' if player == 'O' else 'O'
+
+
+def new_board():
+    return [EMPTY] * CELLS
+
+
+def legal_moves(board):
+    return [i for i in range(CELLS) if board[i] == EMPTY]
+
+
 def is_winner(board, player):
-    """
-    Checks if the given player has won the game by getting 5 of their symbols in a row,
-    column, or diagonal.
-    """
-    # Check rows and columns
-    for i in range(BOARD_SIZE):
-        if all(board[i][j] == player for j in range(BOARD_SIZE)) or all(board[j][i] == player for j in range(BOARD_SIZE)):
-            return True
-    # Check diagonals
-    if all(board[i][i] == player for i in range(BOARD_SIZE)) or all(board[i][BOARD_SIZE-i-1] == player for i in range(BOARD_SIZE)):
-        return True
-    return False
+    """True when the player holds every cell of a row, column or diagonal."""
+    return any(all(board[i] == player for i in line) for line in LINES)
 
-# Check if the game has ended in a draw
+
 def is_draw(board):
-    """
-    Returns True if the board is full and no player has won, indicating a draw.
-    """
-    return all(all(cell != ' ' for cell in row) for row in board)
+    """True when the board is full and nobody has won."""
+    return EMPTY not in board and not is_winner(board, 'X') and not is_winner(board, 'O')
 
-# Choose an action using the epsilon-greedy strategy
-def choose_action(state, exploration_rate):
-    """
-    Selects an action using an epsilon-greedy strategy, balancing exploration and exploitation.
-    If a randomly generated number is less than the exploration rate, a random move is chosen
-    (exploration); otherwise, the best known move from the Q-table is selected (exploitation).
-    """
-    if random.uniform(0, 1) < exploration_rate:
-        return random.randint(0, BOARD_SIZE * BOARD_SIZE - 1)  # Explore: random action
-    else:
-        return np.argmax(Q[state])  # Exploit: best action based on Q-values
 
-# Update the Q-values based on the reward received
-def update_q_table(state, action, reward, next_state):
+def features(board, me):
     """
-    Updates the Q-table using the Q-learning formula. The Q-value for the state-action pair is updated
-    based on the observed reward and the maximum future reward possible from the next state.
-    """
-    best_next_action = np.argmax(Q[next_state])
-    td_target = reward + DISCOUNT_FACTOR * Q[next_state][best_next_action]
-    td_error = td_target - Q[state][action]
-    Q[state][action] += LEARNING_RATE * td_error
+    Describes a board from one player's side.
 
-# Train the AI using Q-learning over multiple episodes
-def train_ai(episodes):
+    Features 0 to 3 count open lines (no opponent mark) holding 1, 2, 3 or 4 of my
+    marks. Features 4 to 7 count the same for the opponent. Feature 8 is a constant.
+    Counts are scaled down by the number of lines so the weights stay small.
     """
-    Trains the AI over a specified number of episodes, allowing it to explore and learn the game.
-    During training, the AI explores various strategies by playing games against itself,
-    updating the Q-values in the Q-table to reflect better actions.
+    opp = other(me)
+    f = np.zeros(N_FEATURES)
+    for line in LINES:
+        mine = sum(board[i] == me for i in line)
+        theirs = sum(board[i] == opp for i in line)
+        if theirs == 0 and 1 <= mine <= 4:
+            f[mine - 1] += 1
+        if mine == 0 and 1 <= theirs <= 4:
+            f[3 + theirs] += 1
+    f[:8] /= len(LINES)
+    f[8] = 1.0
+    return f
+
+
+def q_value(board, move, me):
+    """Estimated value of playing `move` for player `me`. A winning move is worth 1."""
+    board[move] = me
+    value = 1.0 if is_winner(board, me) else float(weights @ features(board, me))
+    board[move] = EMPTY
+    return value
+
+
+def best_move(board, me):
+    """The legal move with the highest Q-value, breaking ties at random."""
+    scored = [(q_value(board, m, me), m) for m in legal_moves(board)]
+    top = max(v for v, _ in scored)
+    return random.choice([m for v, m in scored if v >= top - 1e-12]), top
+
+
+def train_ai(episodes=EPISODES):
     """
-    global EXPLORATION_RATE
+    Trains the AI by Q-learning against an opponent that plays random legal moves.
+
+    The AI alternates between moving first and second. After each of its moves it
+    remembers the features of the position it created. When its next turn comes,
+    or the game ends, it moves the weights toward the reward plus the discounted
+    value of its best next move (the standard Q-learning target).
+
+    Every CHECK_EVERY games it plays a short test against the random opponent and
+    keeps the weights that scored best. Q-learning with shared weights can drift
+    into an overly defensive style that draws far more than it wins, and this
+    check keeps the training from ending there.
+    """
+    global weights
+    exploration = EXPLORATION_START
+    best_weights, best_score = weights.copy(), -1.0
     for episode in range(episodes):
-        # Reset the game board
-        board = [[' ' for _ in range(BOARD_SIZE)] for _ in range(BOARD_SIZE)]
-        initialize_q_table(board)
-        state = board_to_tuple(board)
-        done = False
-        current_player = 'O'  # AI starts first in the training
+        me = 'O' if episode % 2 == 0 else 'X'
+        board = new_board()
+        turn = 'O'
+        last = None  # features after the AI's previous move
 
-        while not done:
-            action = choose_action(state, EXPLORATION_RATE)
-            row, col = divmod(action, BOARD_SIZE)
+        while True:
+            if turn == me:
+                move, best_value = best_move(board, me)
+                if random.random() < exploration:
+                    move = random.choice(legal_moves(board))
+                if last is not None:
+                    weights += LEARNING_RATE * (DISCOUNT_FACTOR * best_value - weights @ last) * last
+                board[move] = me
+                after = features(board, me)
+                if is_winner(board, me):
+                    weights += LEARNING_RATE * (1.0 - weights @ after) * after
+                    break
+                if EMPTY not in board:
+                    weights += LEARNING_RATE * (0.0 - weights @ after) * after
+                    break
+                last = after
+            else:
+                board[random.choice(legal_moves(board))] = turn
+                if is_winner(board, turn):
+                    weights += LEARNING_RATE * (-1.0 - weights @ last) * last
+                    break
+                if EMPTY not in board:
+                    weights += LEARNING_RATE * (0.0 - weights @ last) * last
+                    break
+            turn = other(turn)
 
-            if board[row][col] == ' ':
-                board[row][col] = current_player
-                reward = 0
+        exploration = max(EXPLORATION_MIN, exploration * EXPLORATION_DECAY)
 
-                # Check for win/loss/draw conditions
-                if is_winner(board, current_player):
-                    reward = 1 if current_player == 'O' else -1
-                    done = True
-                elif is_draw(board):
-                    reward = 0
-                    done = True
+        if (episode + 1) % CHECK_EVERY == 0:
+            score = test_score(CHECK_GAMES)
+            if score > best_score:
+                best_weights, best_score = weights.copy(), score
 
-                # Update Q-table
-                next_state = board_to_tuple(board)
-                initialize_q_table(board)
-                update_q_table(state, action, reward, next_state)
+    weights = best_weights
 
-                state = next_state
-                current_player = 'X' if current_player == 'O' else 'O'
 
-        # Decay the exploration rate to gradually shift from exploration to exploitation
-        EXPLORATION_RATE *= EXPLORATION_DECAY
+def test_score(games):
+    """Share of games won against a random opponent, half as each side, with no exploration."""
+    wins = 0
+    for g in range(games):
+        me = 'O' if g % 2 == 0 else 'X'
+        board = new_board()
+        turn = 'O'
+        while True:
+            move = best_move(board, me)[0] if turn == me else random.choice(legal_moves(board))
+            board[move] = turn
+            if is_winner(board, turn):
+                wins += turn == me
+                break
+            if EMPTY not in board:
+                break
+            turn = other(turn)
+    return wins / games
 
-# Initialize the GUI and game logic
+
 class TicTacToeGame:
-    def __init__(self, root, player_symbol, ai_symbol, human_starts):
-        """
-        Initializes the Tic-Tac-Toe game GUI. Sets up the board, symbols for the player and AI,
-        and determines who starts first.
-        """
+    """The game window. Supports Human vs AI and AI vs AI."""
+
+    def __init__(self, root, player_symbol, ai_symbol, human_starts, ai_vs_ai=False):
         self.root = root
         self.root.title("5x5 Tic-Tac-Toe with Q-learning AI")
-        self.board = [[' ' for _ in range(BOARD_SIZE)] for _ in range(BOARD_SIZE)]
         self.human_symbol = player_symbol
         self.ai_symbol = ai_symbol
-        self.current_player = player_symbol if human_starts else ai_symbol
-        self.buttons = [[None for _ in range(BOARD_SIZE)] for _ in range(BOARD_SIZE)]
-        self.create_buttons()
-        if not human_starts:
-            self.ai_move()
+        self.human_starts = human_starts
+        self.ai_vs_ai = ai_vs_ai
+        self.buttons = []
+        for i in range(CELLS):
+            button = tk.Button(root, text=EMPTY, font='Arial 20 bold', width=5, height=2,
+                               command=lambda cell=i: self.human_move(cell))
+            button.grid(row=i // BOARD_SIZE, column=i % BOARD_SIZE)
+            self.buttons.append(button)
+        self.reset_game()
 
-    # Create buttons for each cell in the board
-    def create_buttons(self):
-        """
-        Creates a button for each cell in the 5x5 Tic-Tac-Toe board. Each button allows the
-        player to make a move by clicking on it. The buttons are arranged in a grid layout.
-        """
-        for i in range(BOARD_SIZE):
-            for j in range(BOARD_SIZE):
-                self.buttons[i][j] = tk.Button(self.root, text=' ', font='Arial 20 bold', width=5, height=2,
-                                               command=lambda row=i, col=j: self.make_move(row, col))
-                self.buttons[i][j].grid(row=i, column=j)
+    def place(self, cell, symbol):
+        self.board[cell] = symbol
+        self.buttons[cell].config(text=symbol)
+        if is_winner(self.board, symbol):
+            who = f"AI ({symbol})" if self.ai_vs_ai or symbol == self.ai_symbol else f"Player {symbol}"
+            self.end_game(f"{who} wins!")
+            return True
+        if EMPTY not in self.board:
+            self.end_game("It's a draw!")
+            return True
+        return False
 
-    # Make a move based on the player's choice
-    def make_move(self, row, col):
-        """
-        Handles the logic for a player's move. Updates the board and the corresponding button
-        if the move is valid. Checks for a win or draw condition after the move.
-        """
-        if self.board[row][col] == ' ' and self.current_player == self.human_symbol:
-            self.board[row][col] = self.human_symbol
-            self.buttons[row][col].config(text=self.human_symbol)
-            if is_winner(self.board, self.human_symbol):
-                self.end_game(f"Player {self.human_symbol} wins!")
-            elif is_draw(self.board):
-                self.end_game("It's a draw!")
-            else:
-                self.current_player = self.ai_symbol
-                self.ai_move()
+    def human_move(self, cell):
+        """Plays the clicked cell if it is empty and it is the human's turn, then lets the AI reply."""
+        if self.ai_vs_ai or self.board[cell] != EMPTY or self.current_player != self.human_symbol:
+            return
+        if not self.place(cell, self.human_symbol):
+            self.current_player = self.ai_symbol
+            self.root.after(250, self.ai_move)
 
-    # The AI makes its move based on the Q-learning strategy
     def ai_move(self):
-        """
-        Executes the AI's move using the best action determined by the Q-table. Updates the
-        board and the corresponding button. Checks for a win or draw condition after the move.
-        """
-        state = board_to_tuple(self.board)
-        action = np.argmax(Q[state])
-        row, col = divmod(action, BOARD_SIZE)
+        """Plays the AI's best legal move. Always a legal move, so the AI never skips a turn."""
+        symbol = self.current_player
+        move, _ = best_move(self.board, symbol)
+        if self.place(move, symbol):
+            return
+        if self.ai_vs_ai:
+            self.current_player = other(symbol)
+            self.root.after(400, self.ai_move)
+        else:
+            self.current_player = self.human_symbol
 
-        if self.board[row][col] == ' ':
-            self.board[row][col] = self.ai_symbol
-            self.buttons[row][col].config(text=self.ai_symbol)
-            if is_winner(self.board, self.ai_symbol):
-                self.end_game(f"AI ({self.ai_symbol}) wins!")
-            elif is_draw(self.board):
-                self.end_game("It's a draw!")
-            else:
-                self.current_player = self.human_symbol
-
-    # End the game and show a message
     def end_game(self, message):
-        """
-        Displays the game result in a message box and resets the game for a new round.
-        This function is called when the game ends in a win or a draw.
-        """
         messagebox.showinfo("Game Over", message)
         self.reset_game()
 
-    # Reset the game to the initial state
     def reset_game(self):
-        """
-        Resets the game board and GUI elements to their initial state, allowing for a new game
-        to begin. The current player is set based on the previous game's outcome.
-        """
-        self.board = [[' ' for _ in range(BOARD_SIZE)] for _ in range(BOARD_SIZE)]
-        for i in range(BOARD_SIZE):
-            for j in range(BOARD_SIZE):
-                self.buttons[i][j].config(text=' ')
-        self.current_player = self.human_symbol
-        if self.current_player == self.ai_symbol:
-            self.ai_move()
+        """Clears the board. The same side starts every game."""
+        self.board = new_board()
+        for button in self.buttons:
+            button.config(text=EMPTY)
+        if self.ai_vs_ai:
+            self.current_player = 'O'
+            self.root.after(400, self.ai_move)
+        elif self.human_starts:
+            self.current_player = self.human_symbol
+        else:
+            self.current_player = self.ai_symbol
+            self.root.after(250, self.ai_move)
 
-# Main function to start the game
+
 if __name__ == "__main__":
-    # Train the AI with Q-learning
+    print(f"Training the AI on {EPISODES:,} games...")
     train_ai(EPISODES)
 
-    # Game Mode Selection
     print("Select Game Mode:")
     print("1: Human vs AI")
     print("2: AI vs AI")
     game_mode = int(input("Enter choice (1 or 2): "))
 
+    root = tk.Tk()
     if game_mode == 1:
-        # Human vs AI setup
-        human_symbol = input("Choose your symbol (X or O): ").upper()
-        ai_symbol = 'O' if human_symbol == 'X' else 'X'
+        human_symbol = input("Choose your symbol (X or O): ").strip().upper()
+        if human_symbol not in ('X', 'O'):
+            human_symbol = 'X'
         human_starts = int(input("Who starts first? (1: Human, 2: AI): ")) == 1
-        root = tk.Tk()
-        game = TicTacToeGame(root, human_symbol, ai_symbol, human_starts)
-        root.mainloop()
+        TicTacToeGame(root, human_symbol, other(human_symbol), human_starts)
     elif game_mode == 2:
-        # AI vs AI setup
-        root = tk.Tk()
-        human_symbol = 'X'
-        ai_symbol = 'O'
-        game = TicTacToeGame(root, human_symbol, ai_symbol, False)  # Start with AI
-        root.mainloop()
+        TicTacToeGame(root, 'X', 'O', human_starts=False, ai_vs_ai=True)
     else:
         print("Invalid choice. Please restart the program and choose 1 or 2.")
+        raise SystemExit(1)
+    root.mainloop()
